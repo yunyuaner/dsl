@@ -40,6 +40,10 @@ private:
     bool consume1(TokKind k, const char* what);
     void skip_newlines();
 
+    // spans
+    SourceSpan span_from_token(const Token& t) const;
+    SourceSpan merge_spans(const SourceSpan& a, const SourceSpan& b) const;
+
     // parsing
     std::unique_ptr<Stmt> parse_stmt();
     std::unique_ptr<Stmt> parse_loop_stmt();
@@ -57,6 +61,7 @@ private:
     std::unique_ptr<Expr> parse_unary();
     std::unique_ptr<Expr> parse_primary();
     std::vector<std::unique_ptr<Expr>> parse_call_args();
+    std::unique_ptr<Expr> make_error_expr();
 
     // error
     void set_error_here(const std::string& msg);

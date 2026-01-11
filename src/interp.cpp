@@ -1,8 +1,28 @@
 #include "interp.h"
+#include <algorithm>
+#include <cerrno>
+#include <cstdlib>
 #include <chrono>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <thread>
+#include <cstring>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using socket_t = SOCKET;
+static const socket_t kInvalidSocket = INVALID_SOCKET;
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+using socket_t = int;
+static const socket_t kInvalidSocket = -1;
+#endif
 
 namespace {
 uint32_t crc32_table_entry(uint32_t i) {
@@ -24,12 +44,19 @@ uint32_t crc32(const std::string& data) {
     }
     return c ^ 0xFFFFFFFFu;
 }
+
+std::string to_hex(const std::string& bytes) {
+    static const char* kHex = "0123456789abcdef";
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (unsigned char c : bytes) {
+        out.push_back(kHex[c >> 4]);
+        out.push_back(kHex[c & 0xF]);
+    }
+    return out;
+}
 }
 
-Interpreter::Interpreter() {
-    std::random_device rd;
-    rng_.seed(rd());
-}
 
 void Interpreter::set_error(const std::string& msg) {
     if (!err_.ok) return;
@@ -241,6 +268,7 @@ bool Interpreter::eval_call(const CallExpr* c, Value& out) {
     if (c->func == "sleep") return builtin_sleep(args, out);
     if (c->func == "len") return builtin_len(args, out);
     if (c->func == "crc32") return builtin_crc32(args, out);
+    if (c->func == "hexdump") return builtin_hexdump(args, out);
     if (c->func == "print") return builtin_print(args, out);
 
     set_error("unknown function: " + c->func);
@@ -256,9 +284,11 @@ bool Interpreter::eval_member_call(const MemberCallExpr* c, Value& out) {
     }
 
     if (c->obj == "udp" && c->method == "send") {
-        // Simulate send; succeed and return 0.
-        out = Value::make_int(0);
-        return true;
+        return builtin_udp_send(args, out);
+    }
+
+    if (c->obj == "udp" && c->method == "recv") {
+        return builtin_udp_recv(args, out);
     }
 
     set_error("unknown member call: " + c->obj + "." + c->method);
@@ -318,14 +348,268 @@ bool Interpreter::builtin_crc32(const std::vector<Value>& args, Value& out) {
     return true;
 }
 
+bool Interpreter::builtin_hexdump(const std::vector<Value>& args, Value& out) {
+    if (args.size() != 1 || args[0].kind != Value::Kind::BYTES) {
+        set_error("hexdump expects one bytes arg");
+        return false;
+    }
+    const std::string& b = args[0].bytes;
+    const size_t per = 16;
+    std::ios old_state(nullptr);
+    old_state.copyfmt(std::cout);
+    for (size_t off = 0; off < b.size(); off += per) {
+        std::cout << std::setw(4) << std::setfill('0') << std::hex << off << ": ";
+        for (size_t i = 0; i < per; ++i) {
+            size_t idx = off + i;
+            if (idx < b.size()) {
+                unsigned char c = static_cast<unsigned char>(b[idx]);
+                std::cout << std::setw(2) << static_cast<int>(c) << ' ';
+            } else {
+                std::cout << "   ";
+            }
+        }
+        std::cout << " |";
+        for (size_t i = 0; i < per; ++i) {
+            size_t idx = off + i;
+            if (idx < b.size()) {
+                unsigned char c = static_cast<unsigned char>(b[idx]);
+                char p = (c >= 32 && c <= 126) ? static_cast<char>(c) : '.';
+                std::cout << p;
+            } else {
+                std::cout << ' ';
+            }
+        }
+        std::cout << "|\n";
+    }
+    std::cout.copyfmt(old_state);
+    out = Value::make_int(0);
+    return true;
+}
+
 bool Interpreter::builtin_print(const std::vector<Value>& args, Value& out) {
     std::ostringstream oss;
     for (size_t i = 0; i < args.size(); ++i) {
         if (i) oss << ' ';
-        if (args[i].kind == Value::Kind::INT) oss << args[i].i;
-        else oss << "<bytes len=" << args[i].bytes.size() << ">";
+        if (args[i].kind == Value::Kind::INT) {
+            oss << args[i].i;
+        } else {
+            oss << to_hex(args[i].bytes);
+        }
     }
     std::cout << oss.str() << "\n";
     out = Value::make_int(0);
+    return true;
+}
+
+namespace {
+
+struct SocketHandle {
+    socket_t s = kInvalidSocket;
+    explicit SocketHandle(socket_t v = kInvalidSocket) : s(v) {}
+    ~SocketHandle() {
+#ifdef _WIN32
+        if (s != kInvalidSocket) closesocket(s);
+#else
+        if (s != kInvalidSocket) close(s);
+#endif
+    }
+    SocketHandle(const SocketHandle&) = delete;
+    SocketHandle& operator=(const SocketHandle&) = delete;
+    SocketHandle(SocketHandle&& o) noexcept { s = o.s; o.s = kInvalidSocket; }
+    SocketHandle& operator=(SocketHandle&& o) noexcept {
+        if (this != &o) {
+#ifdef _WIN32
+            if (s != kInvalidSocket) closesocket(s);
+#else
+            if (s != kInvalidSocket) close(s);
+#endif
+            s = o.s;
+            o.s = kInvalidSocket;
+        }
+        return *this;
+    }
+    bool valid() const { return s != kInvalidSocket; }
+};
+
+}
+
+struct Interpreter::UdpHelper {
+#ifdef _WIN32
+    UdpHelper() {
+        WSADATA wsa;
+        ok_ = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    }
+    ~UdpHelper() {
+        if (ok_) WSACleanup();
+    }
+#else
+    UdpHelper() {}
+    ~UdpHelper() {}
+#endif
+
+    bool send_bytes(const std::string& data, uint16_t port, std::string& err) {
+#ifdef _WIN32
+        if (!ok_) { err = "winsock init failed"; return false; }
+#endif
+        SocketHandle sock(static_cast<socket_t>(::socket(AF_INET, SOCK_DGRAM, 0)));
+        if (!sock.valid()) { err = "socket() failed"; return false; }
+
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(port);
+        if (::inet_pton(AF_INET, host_.c_str(), &addr.sin_addr) != 1) { err = "invalid udp host"; return false; }
+
+        int sent = ::sendto(sock.s, data.data(), static_cast<int>(data.size()), 0, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+        if (sent == -1
+#ifdef _WIN32
+            || sent == SOCKET_ERROR
+#endif
+        ) {
+            err = "udp.send failed";
+            return false;
+        }
+        return true;
+    }
+
+    bool recv_bytes(size_t max_len, int timeout_ms, uint16_t port, std::string& out, std::string& err) {
+#ifdef _WIN32
+        if (!ok_) { err = "winsock init failed"; return false; }
+#endif
+        SocketHandle sock(static_cast<socket_t>(::socket(AF_INET, SOCK_DGRAM, 0)));
+        if (!sock.valid()) { err = "socket() failed"; return false; }
+
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(port);
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+        int reuse = 1;
+    #ifdef _WIN32
+        setsockopt(sock.s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+    #else
+        setsockopt(sock.s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    #ifdef SO_REUSEPORT
+        setsockopt(sock.s, SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof(reuse));
+    #endif
+    #endif
+        if (::bind(sock.s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+            err = "bind() failed";
+            return false;
+        }
+
+        // timeout_ms <= 0 means block indefinitely
+        if (timeout_ms > 0) {
+#ifdef _WIN32
+            DWORD tv = static_cast<DWORD>(timeout_ms);
+            if (setsockopt(sock.s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv)) != 0) {
+                err = "setsockopt(SO_RCVTIMEO) failed";
+                return false;
+            }
+#else
+            timeval tv{};
+            tv.tv_sec = timeout_ms / 1000;
+            tv.tv_usec = (timeout_ms % 1000) * 1000;
+            if (setsockopt(sock.s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) {
+                err = "setsockopt(SO_RCVTIMEO) failed";
+                return false;
+            }
+#endif
+        }
+
+        const size_t kMaxPayload = 65507; // max UDP payload
+        size_t cap = std::min(max_len, kMaxPayload);
+        std::string buf;
+        buf.resize(cap);
+        sockaddr_in from{};
+#ifdef _WIN32
+        int fromlen = sizeof(from);
+        while (true) {
+            int n = ::recvfrom(sock.s, &buf[0], static_cast<int>(cap), 0, reinterpret_cast<sockaddr*>(&from), &fromlen);
+            if (n == SOCKET_ERROR) {
+                int e = WSAGetLastError();
+                if (e == WSAETIMEDOUT || e == WSAEWOULDBLOCK) { out.clear(); return true; }
+                if (e == WSAEINTR) continue;
+                err = "udp.recv failed";
+                return false;
+            }
+            if (n == 0) { out.clear(); return true; }
+            buf.resize(static_cast<size_t>(n));
+            out.swap(buf);
+            return true;
+        }
+#else
+        socklen_t fromlen = sizeof(from);
+        while (true) {
+            ssize_t n = ::recvfrom(sock.s, &buf[0], cap, 0, reinterpret_cast<sockaddr*>(&from), &fromlen);
+            if (n < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) { out.clear(); return true; }
+                if (errno == EINTR) continue;
+                err = "udp.recv failed";
+                return false;
+            }
+            if (n == 0) { out.clear(); return true; }
+            buf.resize(static_cast<size_t>(n));
+            out.swap(buf);
+            return true;
+        }
+#endif
+    }
+
+    std::string host_ = getenv_host();
+
+private:
+    static std::string getenv_host() {
+        const char* h = std::getenv("DSLC_UDP_HOST");
+        return h ? std::string(h) : std::string("127.0.0.1");
+    }
+
+#ifdef _WIN32
+    bool ok_ = false;
+#endif
+};
+
+Interpreter::Interpreter() {
+    std::random_device rd;
+    rng_.seed(rd());
+    udp_.reset(new UdpHelper());
+}
+
+Interpreter::~Interpreter() = default;
+
+bool Interpreter::builtin_udp_send(const std::vector<Value>& args, Value& out) {
+    if (args.empty() || args.size() > 2) { set_error("udp.send expects payload[, port]"); return false; }
+    if (args[0].kind != Value::Kind::BYTES) { set_error("udp.send payload must be bytes"); return false; }
+    uint16_t port = 9000;
+    if (args.size() == 2) {
+        if (args[1].kind != Value::Kind::INT) { set_error("udp.send port must be int"); return false; }
+        if (args[1].i < 1 || args[1].i > 65535) { set_error("udp.send port out of range"); return false; }
+        port = static_cast<uint16_t>(args[1].i);
+    }
+    std::string err;
+    if (!udp_->send_bytes(args[0].bytes, port, err)) { set_error(err); return false; }
+    out = Value::make_int(0);
+    return true;
+}
+
+bool Interpreter::builtin_udp_recv(const std::vector<Value>& args, Value& out) {
+    if (args.empty() || args.size() > 3) { set_error("udp.recv expects max_len[, timeout_ms][, port]"); return false; }
+    if (args[0].kind != Value::Kind::INT || args[0].i <= 0) { set_error("udp.recv max_len must be positive int"); return false; }
+    size_t max_len = static_cast<size_t>(args[0].i);
+    int timeout_ms = 1000;
+    if (args.size() >= 2) {
+        if (args[1].kind != Value::Kind::INT) { set_error("udp.recv timeout must be int"); return false; }
+        timeout_ms = static_cast<int>(args[1].i);
+        if (timeout_ms < 0) timeout_ms = 0; // treat negative as block forever
+    }
+    uint16_t port = 9000;
+    if (args.size() == 3) {
+        if (args[2].kind != Value::Kind::INT) { set_error("udp.recv port must be int"); return false; }
+        if (args[2].i < 1 || args[2].i > 65535) { set_error("udp.recv port out of range"); return false; }
+        port = static_cast<uint16_t>(args[2].i);
+    }
+    std::string data;
+    std::string err;
+    if (!udp_->recv_bytes(max_len, timeout_ms, port, data, err)) { set_error(err); return false; }
+    out = Value::make_bytes(data);
     return true;
 }

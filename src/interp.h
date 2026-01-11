@@ -1,9 +1,10 @@
 #pragma once
 #include "ast.h"
 #include <map>
+#include <memory>
+#include <random>
 #include <string>
 #include <vector>
-#include <random>
 
 struct RuntimeError {
     bool ok = true;
@@ -23,6 +24,7 @@ struct Value {
 class Interpreter {
 public:
     Interpreter();
+    ~Interpreter();
     bool run(const Program& prog);
     const RuntimeError& error() const { return err_; }
 
@@ -51,6 +53,13 @@ private:
     bool builtin_len(const std::vector<Value>& args, Value& out);
     bool builtin_crc32(const std::vector<Value>& args, Value& out);
     bool builtin_print(const std::vector<Value>& args, Value& out);
+    bool builtin_hexdump(const std::vector<Value>& args, Value& out);
+    bool builtin_udp_send(const std::vector<Value>& args, Value& out);
+    bool builtin_udp_recv(const std::vector<Value>& args, Value& out);
 
     static bool truthy(const Value& v);
+
+    // udp runtime
+    struct UdpHelper;
+    std::unique_ptr<UdpHelper> udp_;
 };

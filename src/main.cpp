@@ -2,6 +2,7 @@
 #include "parser.h"
 #include "interp.h"
 #include "preprocess.h"
+#include "typecheck.h"
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -100,6 +101,17 @@ int main(int argc, char** argv) {
             const ParseError& e = errs[i];
             std::cerr << "[parse error] " << e.line << ":" << e.col
                       << " " << e.message << "\n";
+        }
+        return 3;
+    }
+
+    // Type check and annotate types
+    TypeChecker tc;
+    if (!tc.check(prog)) {
+        const std::vector<TypeError>& tes = tc.errors();
+        for (size_t i = 0; i < tes.size(); ++i) {
+            std::cerr << "[type error] " << tes[i].line << ":" << tes[i].col
+                      << " " << tes[i].message << "\n";
         }
         return 3;
     }

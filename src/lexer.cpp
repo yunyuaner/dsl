@@ -146,6 +146,7 @@ Token Lexer::lex_ident_or_kw() {
 
 Token Lexer::lex_int() {
     int l = line_, cc = col_;
+    int start = i_;
     long long v = 0;
     bool overflow = false;
 
@@ -156,8 +157,11 @@ Token Lexer::lex_int() {
         advance();
     }
 
+    std::string text = s_.substr(start, i_ - start);
+
     Token t;
     t.kind = TokKind::INT;
+    t.text = text;
     t.int_val = overflow ? 0 : v;
     t.line = l;
     t.col  = cc;
