@@ -1,0 +1,8 @@
+Program
+  Loop(name="main")
+    Block
+      ExprStmt
+        Call("init")
+      ExprStmt
+        MemberCall(obj="worker", method="run")
+          Int(3)

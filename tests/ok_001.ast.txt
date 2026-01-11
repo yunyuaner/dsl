@@ -1,0 +1,20 @@
+Program
+  Loop
+    Block
+      Assign("delay_ms")
+        Call("rand_int")
+          Int(30)
+          Int(200)
+      Assign("len")
+        Call("rand_int")
+          Int(20)
+          Int(1400)
+      Assign("payload")
+        Call("rand_bytes")
+          Var("len")
+      ExprStmt
+        MemberCall(obj="udp", method="send")
+          Var("payload")
+      ExprStmt
+        Call("sleep")
+          Var("delay_ms")

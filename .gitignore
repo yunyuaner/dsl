@@ -1,0 +1,27 @@
+# Build outputs
+/dslc
+/dslc.exe
+*.o
+*.obj
+*.exe
+*.out
+*.a
+*.lib
+*.dll
+*.so
+*.dylib
+
+# Test artifacts
+/tests/*.got.dsl
+/tests/*.got.txt
+/tests/*.got
+/tests/*.out.out.dsl
+
+# Python virtual env
+/.venv/
+
+# Editor/OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

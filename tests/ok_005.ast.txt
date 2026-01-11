@@ -1,0 +1,24 @@
+Program
+  Loop(name="main")
+    Block
+      If
+        MemberCall(obj="udp", method="ready")
+        Block
+          Assign("payload")
+            Call("rand_bytes")
+              Int(10)
+        Else
+          Block
+            Assign("payload")
+              Call("rand_bytes")
+                Int(5)
+      While
+        Var("payload_len")
+        Block
+          ExprStmt
+            MemberCall(obj="udp", method="send")
+              Var("payload")
+          Assign("payload_len")
+            Binary(op="-")
+              Var("payload_len")
+              Int(1)
