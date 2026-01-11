@@ -46,6 +46,14 @@ void VarExpr::dump_json(std::ostream& os, int indent) const {
     json_pad(os, indent); os << "{\"type\":\"Var\",\"name\":"; json_string(os, name); os << "}";
 }
 
+void StringExpr::dump(std::ostream& os, int indent) const {
+    pad(os, indent); os << "String(\"" << v << "\")\n";
+}
+
+void StringExpr::dump_json(std::ostream& os, int indent) const {
+    json_pad(os, indent); os << "{\"type\":\"String\",\"value\":"; json_string(os, v); os << "}";
+}
+
 void CallExpr::dump(std::ostream& os, int indent) const {
     pad(os, indent); os << "Call(\"" << func << "\")\n";
     for (auto& a : args) a->dump(os, indent + 2);
@@ -121,6 +129,14 @@ void ExprStmt::dump_json(std::ostream& os, int indent) const {
     json_pad(os, indent); os << "{\"type\":\"ExprStmt\",\"expr\":";
     expr->dump_json(os, 0);
     os << "}";
+}
+
+void BreakStmt::dump(std::ostream& os, int indent) const {
+    pad(os, indent); os << "Break\n";
+}
+
+void BreakStmt::dump_json(std::ostream& os, int indent) const {
+    json_pad(os, indent); os << "{\"type\":\"Break\"}";
 }
 
 void BlockStmt::dump(std::ostream& os, int indent) const {

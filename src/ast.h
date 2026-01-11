@@ -19,6 +19,7 @@ enum class Type {
     Unknown,
     Int,
     Bytes,
+    String,
     Bool,
     Void
 };
@@ -41,6 +42,13 @@ struct IntExpr : public Expr {
 struct VarExpr : public Expr {
     std::string name;
     VarExpr(const std::string& n, const SourceSpan& s) : name(n) { span = s; }
+    void dump(std::ostream& os, int indent) const override;
+    void dump_json(std::ostream& os, int indent) const override;
+};
+
+struct StringExpr : public Expr {
+    std::string v;
+    StringExpr(const std::string& x, const SourceSpan& s) : v(x) { span = s; type = Type::String; }
     void dump(std::ostream& os, int indent) const override;
     void dump_json(std::ostream& os, int indent) const override;
 };
@@ -102,6 +110,12 @@ struct AssignStmt : public Stmt {
 struct ExprStmt : public Stmt {
     std::unique_ptr<Expr> expr;
     ExprStmt(std::unique_ptr<Expr> e, const SourceSpan& s) : expr(std::move(e)) { span = s; }
+    void dump(std::ostream& os, int indent) const override;
+    void dump_json(std::ostream& os, int indent) const override;
+};
+
+struct BreakStmt : public Stmt {
+    explicit BreakStmt(const SourceSpan& s) { span = s; }
     void dump(std::ostream& os, int indent) const override;
     void dump_json(std::ostream& os, int indent) const override;
 };

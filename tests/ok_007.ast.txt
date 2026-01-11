@@ -1,0 +1,11 @@
+Program
+  Loop(name="main")
+    Block
+      Assign("msg")
+        String("hello")
+      ExprStmt
+        Call("printf")
+          String("msg=%s len=%d")
+          Var("msg")
+          Call("len")
+            Var("msg")

@@ -45,6 +45,18 @@ uint32_t crc32(const std::string& data) {
     return c ^ 0xFFFFFFFFu;
 }
 
+uint16_t crc16_ccitt(const std::string& data) {
+    uint16_t crc = 0xFFFFu; // CRC-16/CCITT-FALSE
+    for (unsigned char b : data) {
+        crc ^= static_cast<uint16_t>(b) << 8;
+        for (int i = 0; i < 8; ++i) {
+            if (crc & 0x8000u) crc = static_cast<uint16_t>((crc << 1) ^ 0x1021u);
+            else crc = static_cast<uint16_t>(crc << 1);
+        }
+    }
+    return crc;
+}
+
 std::string to_hex(const std::string& bytes) {
     static const char* kHex = "0123456789abcdef";
     std::string out;
@@ -95,6 +107,10 @@ bool Interpreter::exec_stmt(const Stmt* s) {
     if (const WhileStmt* w = dynamic_cast<const WhileStmt*>(s)) {
         return exec_while(w);
     }
+    if (dynamic_cast<const BreakStmt*>(s)) {
+        break_requested_ = true;
+        return true;
+    }
     set_error("unknown statement");
     return false;
 }
@@ -102,13 +118,20 @@ bool Interpreter::exec_stmt(const Stmt* s) {
 bool Interpreter::exec_block(const BlockStmt* b) {
     for (size_t i = 0; i < b->stmts.size(); ++i) {
         if (!exec_stmt(b->stmts[i].get())) return false;
+        if (break_requested_) return true;
     }
     return true;
 }
 
 bool Interpreter::exec_loop(const LoopStmt* l) {
     // Execute body once to avoid unbounded runtime in scripts.
-    return exec_block(l->body.get());
+    bool prev_break = break_requested_;
+    break_requested_ = false;
+    bool ok = exec_block(l->body.get());
+    break_requested_ = false;
+    // restore any outer break request (should be false due to type checking preventing break outside loop)
+    break_requested_ = prev_break;
+    return ok;
 }
 
 bool Interpreter::exec_if(const IfStmt* i) {
@@ -131,19 +154,31 @@ bool Interpreter::exec_while(const WhileStmt* w) {
         Value cond;
         if (!eval_expr(w->cond.get(), cond)) return false;
         if (!truthy(cond)) break;
+        bool prev_break = break_requested_;
+        break_requested_ = false;
         if (!exec_block(w->body.get())) return false;
+        if (break_requested_) {
+            break_requested_ = prev_break;
+            break;
+        }
+        break_requested_ = prev_break;
     }
     return true;
 }
 
 bool Interpreter::truthy(const Value& v) {
     if (v.kind == Value::Kind::INT) return v.i != 0;
+    if (v.kind == Value::Kind::STRING) return !v.str.empty();
     return !v.bytes.empty();
 }
 
 bool Interpreter::eval_expr(const Expr* e, Value& out) {
     if (const IntExpr* ie = dynamic_cast<const IntExpr*>(e)) {
         out = Value::make_int(ie->v);
+        return true;
+    }
+    if (const StringExpr* se = dynamic_cast<const StringExpr*>(e)) {
+        out = Value::make_string(se->v);
         return true;
     }
     if (const VarExpr* ve = dynamic_cast<const VarExpr*>(e)) {
@@ -268,7 +303,10 @@ bool Interpreter::eval_call(const CallExpr* c, Value& out) {
     if (c->func == "sleep") return builtin_sleep(args, out);
     if (c->func == "len") return builtin_len(args, out);
     if (c->func == "crc32") return builtin_crc32(args, out);
+    if (c->func == "crc16") return builtin_crc16(args, out);
+    if (c->func == "byte_at") return builtin_byte_at(args, out);
     if (c->func == "hexdump") return builtin_hexdump(args, out);
+    if (c->func == "printf") return builtin_printf(args, out);
     if (c->func == "print") return builtin_print(args, out);
 
     set_error("unknown function: " + c->func);
@@ -335,6 +373,10 @@ bool Interpreter::builtin_sleep(const std::vector<Value>& args, Value& out) {
 bool Interpreter::builtin_len(const std::vector<Value>& args, Value& out) {
     if (args.size() != 1) { set_error("len expects one arg"); return false; }
     if (args[0].kind == Value::Kind::INT) { out = Value::make_int(0); return true; }
+    if (args[0].kind == Value::Kind::STRING) {
+        out = Value::make_int(static_cast<int64_t>(args[0].str.size()));
+        return true;
+    }
     out = Value::make_int(static_cast<int64_t>(args[0].bytes.size()));
     return true;
 }
@@ -348,12 +390,34 @@ bool Interpreter::builtin_crc32(const std::vector<Value>& args, Value& out) {
     return true;
 }
 
-bool Interpreter::builtin_hexdump(const std::vector<Value>& args, Value& out) {
+bool Interpreter::builtin_crc16(const std::vector<Value>& args, Value& out) {
     if (args.size() != 1 || args[0].kind != Value::Kind::BYTES) {
-        set_error("hexdump expects one bytes arg");
+        set_error("crc16 expects one bytes arg");
         return false;
     }
-    const std::string& b = args[0].bytes;
+    out = Value::make_int(static_cast<int64_t>(crc16_ccitt(args[0].bytes)));
+    return true;
+}
+
+bool Interpreter::builtin_byte_at(const std::vector<Value>& args, Value& out) {
+    if (args.size() != 2) { set_error("byte_at expects two args"); return false; }
+    if (args[0].kind != Value::Kind::BYTES) { set_error("byte_at arg0 must be bytes"); return false; }
+    if (args[1].kind != Value::Kind::INT) { set_error("byte_at arg1 must be int"); return false; }
+    if (args[1].i < 0 || static_cast<size_t>(args[1].i) >= args[0].bytes.size()) { set_error("byte_at index out of range"); return false; }
+    unsigned char c = static_cast<unsigned char>(args[0].bytes[static_cast<size_t>(args[1].i)]);
+    out = Value::make_int(static_cast<int64_t>(c));
+    return true;
+}
+
+bool Interpreter::builtin_hexdump(const std::vector<Value>& args, Value& out) {
+    if (args.size() != 1) {
+        set_error("hexdump expects one arg");
+        return false;
+    }
+    std::string b;
+    if (args[0].kind == Value::Kind::BYTES) b = args[0].bytes;
+    else if (args[0].kind == Value::Kind::STRING) b = args[0].str;
+    else { set_error("hexdump arg must be bytes or string"); return false; }
     const size_t per = 16;
     std::ios old_state(nullptr);
     old_state.copyfmt(std::cout);
@@ -386,12 +450,52 @@ bool Interpreter::builtin_hexdump(const std::vector<Value>& args, Value& out) {
     return true;
 }
 
+bool Interpreter::builtin_printf(const std::vector<Value>& args, Value& out) {
+    if (args.empty()) { set_error("printf expects format string"); return false; }
+    if (args[0].kind != Value::Kind::STRING) { set_error("printf first arg must be string"); return false; }
+    const std::string& fmt = args[0].str;
+    size_t ai = 1;
+    std::ostringstream oss;
+    for (size_t i = 0; i < fmt.size(); ++i) {
+        char c = fmt[i];
+        if (c != '%') { oss << c; continue; }
+        if (i + 1 >= fmt.size()) { set_error("trailing '%' in printf format"); return false; }
+        char f = fmt[++i];
+        if (f == '%') { oss << '%'; continue; }
+        if (ai >= args.size()) { set_error("printf missing argument"); return false; }
+        const Value& v = args[ai++];
+        switch (f) {
+            case 'd':
+                if (v.kind != Value::Kind::INT) { set_error("%d expects int"); return false; }
+                oss << v.i;
+                break;
+            case 'x':
+                if (v.kind != Value::Kind::INT) { set_error("%x expects int"); return false; }
+                oss << std::hex << v.i << std::dec;
+                break;
+            case 's':
+                if (v.kind == Value::Kind::STRING) oss << v.str;
+                else if (v.kind == Value::Kind::BYTES) oss << to_hex(v.bytes);
+                else { set_error("%s expects string/bytes"); return false; }
+                break;
+            default:
+                set_error("unknown printf format specifier");
+                return false;
+        }
+    }
+    std::cout << oss.str();
+    out = Value::make_int(0);
+    return true;
+}
+
 bool Interpreter::builtin_print(const std::vector<Value>& args, Value& out) {
     std::ostringstream oss;
     for (size_t i = 0; i < args.size(); ++i) {
         if (i) oss << ' ';
         if (args[i].kind == Value::Kind::INT) {
             oss << args[i].i;
+        } else if (args[i].kind == Value::Kind::STRING) {
+            oss << args[i].str;
         } else {
             oss << to_hex(args[i].bytes);
         }

@@ -11,10 +11,12 @@ enum class TokKind {
         KW_IF,
         KW_ELSE,
         KW_WHILE,
+        KW_BREAK,
 
     // Identifiers and literals
     IDENT,
     INT,
+    STRING,
 
     // Punctuators
     LBRACE,   // {
@@ -51,6 +53,8 @@ struct Token {
     Token() {}
     Token(TokKind k, const std::string& t, int64_t v, int ln, int cl)
         : kind(k), text(t), int_val(v), line(ln), col(cl) {}
+    Token(TokKind k, const std::string& t, int ln, int cl)
+        : kind(k), text(t), line(ln), col(cl) {}
 };
 
 struct LexError {
@@ -93,5 +97,6 @@ private:
 
     Token lex_ident_or_kw();
     Token lex_int();
+    Token lex_string();
     Token lex_error(const std::string& msg);
 };

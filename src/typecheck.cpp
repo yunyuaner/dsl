@@ -42,6 +42,10 @@ bool TypeChecker::check_stmt(Stmt* s) {
     if (LoopStmt* l = dynamic_cast<LoopStmt*>(s)) return check_loop(l);
     if (IfStmt* i = dynamic_cast<IfStmt*>(s)) return check_if(i);
     if (WhileStmt* w = dynamic_cast<WhileStmt*>(s)) return check_while(w);
+    if (dynamic_cast<BreakStmt*>(s)) {
+        if (loop_depth_ == 0) add_error("break outside loop", s->span);
+        return true;
+    }
     add_error("unknown statement", s->span);
     return false;
 }
@@ -55,7 +59,10 @@ bool TypeChecker::check_block(BlockStmt* b) {
 }
 
 bool TypeChecker::check_loop(LoopStmt* l) {
-    return check_block(l->body.get());
+    loop_depth_++;
+    bool ok = check_block(l->body.get());
+    loop_depth_--;
+    return ok;
 }
 
 bool TypeChecker::check_if(IfStmt* i) {
@@ -70,12 +77,16 @@ bool TypeChecker::check_if(IfStmt* i) {
 bool TypeChecker::check_while(WhileStmt* w) {
     Type c = check_expr(w->cond.get());
     if (!is_unknown(c) && !is_int(c)) add_error("while condition must be int", w->cond->span);
-    return check_block(w->body.get());
+    loop_depth_++;
+    bool ok = check_block(w->body.get());
+    loop_depth_--;
+    return ok;
 }
 
 Type TypeChecker::check_expr(Expr* e) {
     if (!e) return Type::Unknown;
     if (dynamic_cast<IntExpr*>(e)) { e->type = Type::Int; return Type::Int; }
+    if (dynamic_cast<StringExpr*>(e)) { e->type = Type::String; return Type::String; }
     if (VarExpr* ve = dynamic_cast<VarExpr*>(e)) {
         Type t = env_[ve->name];
         ve->type = t;
@@ -171,9 +182,34 @@ Type TypeChecker::check_call(CallExpr* c) {
         c->type = Type::Int;
         return c->type;
     }
+        if (c->func == "byte_at") {
+            need_args(2);
+            if (!(argt.size() < 1) && !is_unknown(argt[0]) && !is_bytes(argt[0])) add_error("byte_at arg0 must be bytes", c->args[0]->span);
+            if (!(argt.size() < 2) && !is_unknown(argt[1]) && argt[1] != Type::Int) add_error("byte_at arg1 must be int", c->args[1]->span);
+            c->type = Type::Int;
+            return c->type;
+        }
     if (c->func == "hexdump") {
         need_args(1);
         if (!(argt.size() < 1) && !is_unknown(argt[0]) && !is_bytes(argt[0])) add_error("hexdump arg must be bytes", c->args[0]->span);
+        c->type = Type::Int;
+        return c->type;
+    if (c->func == "crc16") {
+        need_args(1);
+        if (!(argt.size() < 1) && !is_unknown(argt[0]) && !is_bytes(argt[0])) add_error("crc16 arg must be bytes", c->args[0]->span);
+        c->type = Type::Int;
+        return c->type;
+    }
+    }
+    if (c->func == "hexdump") {
+        need_args(1);
+        if (!(argt.size() < 1) && !is_unknown(argt[0]) && !(is_bytes(argt[0]) || argt[0] == Type::String)) add_error("hexdump arg must be bytes or string", c->args[0]->span);
+        c->type = Type::Int;
+        return c->type;
+    }
+    if (c->func == "printf") {
+        if (c->args.size() < 1) add_error("printf needs at least a format string", c->span);
+        if (!argt.empty() && !is_unknown(argt[0]) && argt[0] != Type::String) add_error("printf first arg must be string", c->args[0]->span);
         c->type = Type::Int;
         return c->type;
     }

@@ -5,13 +5,16 @@
 // 0 = block until packet arrives
 
 loop main {
-  // Receive in a loop with timeout; iteration guard in interpreter prevents infinite hang
+  // Blocking receive loop; iteration guard in interpreter prevents infinite hang
   while (1) {
     pkt = udp.recv(${MAX_LEN}, ${TIMEOUT_MS}, ${PORT})
     len_bytes = len(pkt)
     checksum  = crc32(pkt)
-    // Print length, crc32, and hex payload (print renders bytes as hex)
-    print(len_bytes, checksum)
+    if (len_bytes == 0) {
+      // Timeout or empty datagram; skip noisy output
+      continue
+    }
+    printf("len=%d crc=%x\n", len_bytes, checksum)
     hexdump(pkt)
   }
 }

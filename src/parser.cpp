@@ -160,6 +160,14 @@ std::unique_ptr<Stmt> Parser::parse_stmt() {
         return parse_while_stmt();
     }
 
+    if (cur_.kind == TokKind::KW_BREAK || (cur_.kind == TokKind::IDENT && cur_.text == "break")) {
+        Token br = cur_;
+        // Accept IDENT "break" as fallback in case lexer failed to classify keyword.
+        if (cur_.kind == TokKind::KW_BREAK) consume1(TokKind::KW_BREAK, "break statement");
+        else consume1(TokKind::IDENT, "break statement");
+        return std::unique_ptr<Stmt>(new BreakStmt(span_from_token(br)));
+    }
+
     // assignment detection: IDENT '='
     if (cur_.kind == TokKind::IDENT) {
         Token id = cur_;
@@ -404,6 +412,13 @@ std::unique_ptr<Expr> Parser::parse_primary() {
         SourceSpan s = span_from_token(cur_);
         if (!consume1(TokKind::INT, "int literal")) return make_error_expr();
         return std::unique_ptr<Expr>(new IntExpr(v, s));
+    }
+
+    if (cur_.kind == TokKind::STRING) {
+        std::string v = cur_.text;
+        SourceSpan s = span_from_token(cur_);
+        if (!consume1(TokKind::STRING, "string literal")) return make_error_expr();
+        return std::unique_ptr<Expr>(new StringExpr(v, s));
     }
 
     if (cur_.kind == TokKind::IDENT) {

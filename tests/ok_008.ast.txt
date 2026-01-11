@@ -1,0 +1,16 @@
+Program
+  Loop(name="main")
+    Block
+      Assign("payload")
+        Call("rand_bytes")
+          Int(4)
+      Assign("b0")
+        Call("byte_at")
+          Var("payload")
+          Int(0)
+      ExprStmt
+        Call("printf")
+          String("b0=%d len=%d")
+          Var("b0")
+          Call("len")
+            Var("payload")

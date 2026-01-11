@@ -12,13 +12,15 @@ struct RuntimeError {
 };
 
 struct Value {
-    enum class Kind { INT, BYTES };
+    enum class Kind { INT, BYTES, STRING };
     Kind kind = Kind::INT;
     int64_t i = 0;
     std::string bytes;
+    std::string str;
 
     static Value make_int(int64_t v) { Value x; x.kind = Kind::INT; x.i = v; return x; }
     static Value make_bytes(const std::string& b) { Value x; x.kind = Kind::BYTES; x.bytes = b; return x; }
+    static Value make_string(const std::string& s) { Value x; x.kind = Kind::STRING; x.str = s; return x; }
 };
 
 class Interpreter {
@@ -32,6 +34,7 @@ private:
     RuntimeError err_;
     std::map<std::string, Value> env_;
     std::mt19937 rng_;
+    bool break_requested_ = false;
 
     void set_error(const std::string& msg);
     bool exec_stmt(const Stmt* s);
@@ -52,8 +55,11 @@ private:
     bool builtin_sleep(const std::vector<Value>& args, Value& out);
     bool builtin_len(const std::vector<Value>& args, Value& out);
     bool builtin_crc32(const std::vector<Value>& args, Value& out);
+    bool builtin_crc16(const std::vector<Value>& args, Value& out);
+    bool builtin_byte_at(const std::vector<Value>& args, Value& out);
     bool builtin_print(const std::vector<Value>& args, Value& out);
     bool builtin_hexdump(const std::vector<Value>& args, Value& out);
+    bool builtin_printf(const std::vector<Value>& args, Value& out);
     bool builtin_udp_send(const std::vector<Value>& args, Value& out);
     bool builtin_udp_recv(const std::vector<Value>& args, Value& out);
 

@@ -1,0 +1,20 @@
+Program
+  Loop(name="main")
+    Block
+      Assign("i")
+        Int(0)
+      While
+        Binary(op="<")
+          Var("i")
+          Int(5)
+        Block
+          If
+            Binary(op="==")
+              Var("i")
+              Int(2)
+            Block
+              Break
+          Assign("i")
+            Binary(op="+")
+              Var("i")
+              Int(1)

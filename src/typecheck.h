@@ -18,6 +18,7 @@ public:
 private:
     std::vector<TypeError> errors_;
     std::map<std::string, Type> env_;
+    int loop_depth_ = 0;
 
     void add_error(const std::string& msg, const SourceSpan& s);
 

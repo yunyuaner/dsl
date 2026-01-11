@@ -10,8 +10,10 @@ const char* tok_name(TokKind k) {
         case TokKind::KW_IF:   return "KW_IF";
         case TokKind::KW_ELSE: return "KW_ELSE";
         case TokKind::KW_WHILE:return "KW_WHILE";
+        case TokKind::KW_BREAK:return "KW_BREAK";
         case TokKind::IDENT:   return "IDENT";
         case TokKind::INT:     return "INT";
+        case TokKind::STRING:  return "STRING";
         case TokKind::LBRACE:  return "LBRACE";
         case TokKind::RBRACE:  return "RBRACE";
         case TokKind::LPAREN:  return "LPAREN";
@@ -135,6 +137,7 @@ Token Lexer::lex_ident_or_kw() {
     else if (text == "if") k = TokKind::KW_IF;
     else if (text == "else") k = TokKind::KW_ELSE;
     else if (text == "while") k = TokKind::KW_WHILE;
+    else if (text == "break") k = TokKind::KW_BREAK;
 
     Token t;
     t.kind = k;
@@ -176,6 +179,39 @@ Token Lexer::lex_int() {
     return t;
 }
 
+Token Lexer::lex_string() {
+    int l = line_, cc = col_;
+    advance(); // skip opening quote
+    std::string out;
+    while (!eof()) {
+        char c = peek();
+        if (c == '"') { advance(); break; }
+        if (c == '\\') {
+            advance();
+            if (eof()) return lex_error("unterminated escape in string");
+            char esc = peek();
+            advance();
+            switch (esc) {
+                case 'n': out.push_back('\n'); break;
+                case 't': out.push_back('\t'); break;
+                case 'r': out.push_back('\r'); break;
+                case '\\': out.push_back('\\'); break;
+                case '"': out.push_back('"'); break;
+                default: return lex_error("unknown escape in string");
+            }
+        } else {
+            out.push_back(c);
+            advance();
+        }
+    }
+    Token t;
+    t.kind = TokKind::STRING;
+    t.text = out;
+    t.line = l;
+    t.col = cc;
+    return t;
+}
+
 Token Lexer::next() {
     if (!err_.ok) {
         // Once in error state, stop producing meaningful tokens.
@@ -213,6 +249,9 @@ Token Lexer::next() {
 
     // int
     if (std::isdigit((unsigned char)c)) return lex_int();
+
+    // string literal
+    if (c == '"') return lex_string();
 
     // multi-char punctuators
     if (c == '=' && peek2() == '=') { int l=line_, cc=col_; advance(); advance(); return Token(TokKind::EQEQ, "==", 0, l, cc); }
