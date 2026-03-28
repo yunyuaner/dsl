@@ -1,0 +1,3 @@
+value = 42
+hex = 0xff
+100%

@@ -10,6 +10,7 @@
 *.dll
 *.so
 *.dylib
+*.d
 
 # Test artifacts
 /tests/*.got.dsl
